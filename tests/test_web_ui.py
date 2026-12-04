@@ -373,3 +373,108 @@ def test_web_ui_linger_delivers_the_final_screen_then_closes():
     assert "GAME OVER" in seen
     th.join(timeout=4)
     assert not th.is_alive(), "the server should close once the linger time is up"
+
+
+def _raw_session():
+    rec = _Rec()
+    s = Session(Terminal(20, 2), source=rec)
+    s.claim_control("web-1", "human")
+    s.raw_keys = True
+    return s, rec
+
+
+def test_handle_key_is_public_and_takes_a_dict():
+    s, rec = _raw_session()
+    web_ui.handle_key(s, "web-1", {"t": "key", "k": "x", "assist": True})  # extras ignored
+    web_ui.handle_key(s, "web-1", {"t": "ping"})  # not a key -> nothing
+    web_ui.handle_key(s, "web-1", "not a dict")  # must not raise
+    assert rec.got == ["x"]
+
+
+def test_on_message_sees_the_whole_message_and_can_claim_it():
+    """The hook gets the decoded dict (extra fields intact) and the connection's name; a truthy
+    return skips the default key handling, a falsy one falls through to it."""
+    s, rec = _raw_session()
+    seen = []
+
+    def hook(session, by, m):
+        seen.append((by, m))
+        return m.get("assist", False)
+
+    for m in ({"t": "key", "k": " ", "assist": True}, {"t": "key", "k": "i"}, {"t": "custom"}):
+        web_ui._dispatch(hook, s, "web-1", json.dumps(m))
+    web_ui._dispatch(hook, s, "web-1", "{not json")  # undecodable -> hook never called
+    web_ui._dispatch(hook, s, "web-1", "[1, 2]")  # not an object -> hook never called
+    assert [m for _, m in seen] == [
+        {"t": "key", "k": " ", "assist": True},
+        {"t": "key", "k": "i"},
+        {"t": "custom"},
+    ]
+    assert all(by == "web-1" for by, _ in seen)
+    assert rec.got == ["i"]  # only the unclaimed key reached the program
+
+
+def test_on_message_hook_that_raises_drops_the_message(caplog):
+    s, rec = _raw_session()
+
+    def boom(session, by, m):
+        raise RuntimeError("bad hook")
+
+    web_ui._dispatch(boom, s, "web-1", json.dumps({"t": "key", "k": "x"}))  # must not raise
+    assert rec.got == []  # dropped, not applied by default
+    assert "on_message hook raised" in caplog.text
+
+
+def test_web_ui_rejects_non_callable_on_message():
+    import pytest
+
+    with pytest.raises(TypeError):
+        web_ui.run(Session(Terminal(10, 2)), None, on_message="nope")
+
+
+def test_web_ui_on_message_over_the_websocket():
+    """End to end: a browser message with extra fields reaches the hook from run()'s handler, and
+    a claimed message never reaches the program while an unclaimed one does."""
+    import pytest
+
+    pytest.importorskip("websockets")
+    import threading
+    import time
+
+    from websockets.sync.client import connect
+
+    rec = _Rec()
+    sess = Session(Terminal(20, 2), source=rec)
+    sess.raw_keys = True
+    seen = []
+
+    def hook(session, by, m):
+        seen.append((by, m))
+        return bool(m.get("assist"))
+
+    port = _free_port()
+    th = threading.Thread(
+        target=web_ui.run,
+        kwargs=dict(session=sess, runner=None, port=port, max_seconds=3, on_message=hook),
+        daemon=True,
+    )
+    th.start()
+    c = None
+    for _ in range(50):
+        try:
+            c = connect(f"ws://127.0.0.1:{port + 1}/")
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert c is not None
+    with c:
+        c.recv(timeout=2)  # initial frame
+        c.send(json.dumps({"t": "key", "k": " ", "assist": True}))
+        c.send(json.dumps({"t": "key", "k": "q"}))
+        deadline = time.time() + 2
+        while time.time() < deadline and (len(seen) < 2 or not rec.got):
+            time.sleep(0.05)
+    assert [m for _, m in seen] == [{"t": "key", "k": " ", "assist": True}, {"t": "key", "k": "q"}]
+    assert seen[0][0].startswith("web-")
+    assert rec.got == ["q"]
+    th.join(timeout=5)

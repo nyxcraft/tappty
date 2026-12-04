@@ -71,7 +71,8 @@
 <li><a class="section-nav__link section-nav__link--l3" href="#curses-ui-run-session-runner-title-tapterm-refresh-ms-50-posix-terminal">`curses_ui.run(session, runner, title=&quot;tapterm&quot;, refresh_ms=50)`  *(POSIX terminal)*</a></li>
 <li><a class="section-nav__link section-nav__link--l3" href="#pygame-ui-run-session-runner-title-tapterm-snapshot-path-none-font-size-18-exit-when-done-false-fps-30-max-seconds-none-gui">`pygame_ui.run(session, runner, title=&quot;tapterm&quot;, snapshot_path=None, font_size=18, exit_when_done=False, fps=30, max_seconds=None)`  *(GUI)*</a></li>
 <li><a class="section-nav__link section-nav__link--l3" href="#arcade-ui-run-session-runner-title-tapterm-snapshot-path-none-font-size-18-exit-when-done-false-fps-30-max-seconds-none-gui">`arcade_ui.run(session, runner, title=&quot;tapterm&quot;, snapshot_path=None, font_size=18, exit_when_done=False, fps=30, max_seconds=None)`  *(GUI)*</a></li>
-<li><a class="section-nav__link section-nav__link--l3" href="#web-ui-run-session-runner-title-tapterm-host-127-0-0-1-port-8023-token-none-exit-when-done-false-max-seconds-none-fps-30-allow-remote-false-page-none-linger-0-0-browser">`web_ui.run(session, runner, title=&quot;tapterm&quot;, host=&quot;127.0.0.1&quot;, port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0)`  *(browser)*</a></li>
+<li><a class="section-nav__link section-nav__link--l3" href="#web-ui-run-session-runner-title-tapterm-host-127-0-0-1-port-8023-token-none-exit-when-done-false-max-seconds-none-fps-30-allow-remote-false-page-none-linger-0-0-on-message-none-browser">`web_ui.run(session, runner, title=&quot;tapterm&quot;, host=&quot;127.0.0.1&quot;, port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0, on_message=None)`  *(browser)*</a></li>
+<li><a class="section-nav__link section-nav__link--l3" href="#web-ui-handle-key-session-by-msg">`web_ui.handle_key(session, by, msg)`</a></li>
 <li><a class="section-nav__link section-nav__link--l2" href="#compositor">Compositor</a></li>
 <li><a class="section-nav__link section-nav__link--l3" href="#compositor-run-panels-title-tappty-dashboard-size-1280-720-fps-10-snapshot-path-none-max-seconds-none">`compositor.run(panels, title=&quot;tappty dashboard&quot;, size=(1280, 720), fps=10, snapshot_path=None, max_seconds=None)`</a></li>
 <li><a class="section-nav__link section-nav__link--l3" href="#terminalpanel-backing-rect-title">`TerminalPanel(backing, rect, title=&quot;&quot;)`</a></li>
@@ -596,7 +597,7 @@ tests). Scrollback is mouse-wheel / PageUp-PageDown. <code>fps</code> must be <c
 <code>max_seconds</code>, <code>fps &gt;= 1</code>), so the two are interchangeable. The <code>gl</code> extra; needs a real GL
 context (a display), where the pygame path runs purely in software. <code>arcade</code> is imported lazily,
 so <code>import tappty</code> works without it.</p>
-<h3 id="web-ui-run-session-runner-title-tapterm-host-127-0-0-1-port-8023-token-none-exit-when-done-false-max-seconds-none-fps-30-allow-remote-false-page-none-linger-0-0-browser"><code>web_ui.run(session, runner, title=&quot;tapterm&quot;, host=&quot;127.0.0.1&quot;, port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0)</code>  <em>(browser)</em></h3>
+<h3 id="web-ui-run-session-runner-title-tapterm-host-127-0-0-1-port-8023-token-none-exit-when-done-false-max-seconds-none-fps-30-allow-remote-false-page-none-linger-0-0-on-message-none-browser"><code>web_ui.run(session, runner, title=&quot;tapterm&quot;, host=&quot;127.0.0.1&quot;, port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0, on_message=None)</code>  <em>(browser)</em></h3>
 <p>Serves the session in a <strong>browser tab</strong> (the <code>web</code> extra). A stdlib <code>http.server</code> serves one
 page on <code>port</code>; a <code>websockets</code> server carries the live connection on <code>port + 1</code>. The browser
 draws the <code>cells()</code> grid (phosphor + SGR color) on a canvas and sends keystrokes back, honoring
@@ -613,7 +614,24 @@ placeholders <code>__TITLE__</code> (HTML-escaped), <code>__WS_PORT__</code>, <c
 <li><code>linger</code> — with <code>exit_when_done</code>, keep serving this many seconds after the program exits so
 connected viewers receive its final screen. <code>ValueError</code> if negative or not finite
 (<code>nan</code>/<code>inf</code>). (<code>tapterm --linger</code>.)</li>
+<li><code>on_message</code> — a hook <code>fn(session, by, msg)</code> that sees every message a browser sends before
+the default key handling: <code>msg</code> is the decoded JSON object (a <code>dict</code>, extra fields intact —
+e.g. a custom page's <code>{&quot;t&quot;: &quot;key&quot;, &quot;k&quot;: &quot; &quot;, &quot;assist&quot;: true}</code>), <code>by</code> the connection's
+controller name (<code>&quot;web-1&quot;</code>, …). Return a truthy value to mark it handled; otherwise it is
+applied as a key. It runs on that connection's thread; if it raises, the message is logged
+and dropped. <code>TypeError</code> if not callable. Messages that aren't a JSON object never reach it.</li>
 </ul>
+<h3 id="web-ui-handle-key-session-by-msg"><code>web_ui.handle_key(session, by, msg)</code></h3>
+<p>The default handling of one decoded browser message (a <code>dict</code>), public so an <code>on_message</code> hook
+can delegate to it. Only <code>{&quot;t&quot;: &quot;key&quot;, &quot;k&quot;: ..}</code> acts — a printable char, a named key
+(<code>tappty.keys.KEYS</code>), or <code>ctrl-&lt;letter&gt;</code> — applied as controller <code>by</code> via <code>send_key</code> (raw mode)
+or <code>feed_key</code> (line mode); anything else is ignored.</p>
+<pre><code class="language-python">def on_message(session, by, msg):
+    if msg.get(&quot;assist&quot;) and len(msg.get(&quot;k&quot;, &quot;&quot;)) == 1:  # a key the page sent on its own
+        session.send_input(msg[&quot;k&quot;])  # trusted input (by=None): no stick change, no takeover
+        return True                   # handled
+    return False                      # everything else: the default key handling
+</code></pre>
 <p>Security: binds <strong>loopback</strong> unless <code>allow_remote=True</code>; rejects WebSocket connections whose
 <code>Origin</code> isn't the page's own (anti-CSWSH — a site the user merely visits can't drive the
 terminal); and a non-empty <code>token</code> gates <strong>both</strong> the page and the socket (constant-time

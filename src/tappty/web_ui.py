@@ -150,16 +150,46 @@ def _frame_json(session):
     return json.dumps({"t": "frame", "rows": rows, "cx": cx, "cy": cy})
 
 
-def _handle_key(session, by, msg):
-    """Apply one logical key from the browser: a printable char, a named key
-    (`tappty.keys.KEYS`), or `ctrl-<letter>`. Raw mode sends bytes straight through; line
-    mode keeps only printable + Enter/Backspace (specials are ignored, as the other UIs do)."""
-    from tappty import keys
-
+def _decode(msg):
+    """One websocket message -> its JSON object (a dict), or None if it isn't one."""
     try:
         m = json.loads(msg)
     except (ValueError, TypeError):
+        return None
+    return m if isinstance(m, dict) else None
+
+
+def _handle_key(session, by, msg):
+    """The default handling of one raw websocket message: decode it and apply it as a key."""
+    m = _decode(msg)
+    if m is not None:
+        handle_key(session, by, m)
+
+
+def _dispatch(on_message, session, by, msg):
+    """Hand one decoded message to the host's `on_message` hook; apply it as a key unless the
+    hook returns a truthy value. A hook that raises is logged and the message is dropped (not
+    applied by default) -- a host that meant to intercept a key must not have it leak through."""
+    m = _decode(msg)
+    if m is None:
         return
+    try:
+        handled = on_message(session, by, m)
+    except Exception:
+        log.exception("web_ui on_message hook raised; message dropped")
+        return
+    if not handled:
+        handle_key(session, by, m)
+
+
+def handle_key(session, by, m):
+    """Apply one decoded browser message `m` (a dict) as a key, as controller `by` -- the default
+    handling, public so an `on_message` hook can delegate to it. Only `{"t": "key", "k": ..}`
+    acts: `k` is a printable char, a named key (`tappty.keys.KEYS`), or `ctrl-<letter>`. Raw mode
+    sends bytes straight through; line mode keeps only printable + Enter/Backspace (specials are
+    ignored, as the other UIs do). Any other message, or extra fields, are ignored."""
+    from tappty import keys
+
     if not isinstance(m, dict) or m.get("t") != "key":
         return
     k = m.get("k")
@@ -195,6 +225,7 @@ def run(
     allow_remote=False,
     page=None,
     linger=0.0,
+    on_message=None,
 ):
     """Serve `session` in a browser. `page` optionally replaces the built-in page with another
     HTML template (see `_render_page` for its placeholders) that speaks the same protocol: it
@@ -203,13 +234,21 @@ def run(
 
     With `exit_when_done`, `linger` keeps serving that many seconds after the program exits, so
     connected viewers receive its final screen (a game's tombstone, a command's last output)
-    before the server closes."""
+    before the server closes.
+
+    `on_message(session, by, msg)` optionally sees every decoded message a browser sends (`msg`
+    is the JSON object as a dict, extra fields included; `by` is that connection's controller
+    name, e.g. "web-1") before the default key handling. Return a truthy value to mark it
+    handled; otherwise it is applied as a key (`handle_key`). It runs on the connection's
+    thread; if it raises, the message is logged and dropped."""
     if fps < 1:
         raise ValueError("fps must be >= 1")
     if not math.isfinite(linger) or linger < 0:  # NaN/inf would never let the server close
         raise ValueError("linger must be a finite number >= 0")
     if page is not None and not isinstance(page, str):
         raise TypeError("page must be an HTML template str or None")
+    if on_message is not None and not callable(on_message):
+        raise TypeError("on_message must be callable or None")
     if token is not None and not (isinstance(token, str) and token):
         raise ValueError("token must be a non-empty string or None")
     if not allow_remote and not _is_loopback(host):
@@ -285,7 +324,10 @@ def run(
                 except TimeoutError:
                     msg = None
                 if msg:
-                    _handle_key(session, name, msg)
+                    if on_message is None:
+                        _handle_key(session, name, msg)
+                    else:
+                        _dispatch(on_message, session, name, msg)
                 if dirty.is_set():
                     dirty.clear()
                     conn.send(_frame_json(session))  # only this thread ever sends

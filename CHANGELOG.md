@@ -72,6 +72,9 @@
 - **01:40** — `web_ui.run(linger=...)` / `tapterm --linger`: keep serving after the program exits
   so viewers see its final screen.
 
-## 2026-12-04 — v0.2.0
+## 2026-12-04 — v0.2.0, v0.3.0
 
 - **09:05** — `--linger` rejects `nan`/`inf` and requires `--web`; released **v0.2.0**.
+- **13:57** — `web_ui.run(on_message=...)`: a host hook that sees every decoded browser message
+  (extra fields included) and can claim it; the default key handling is public as
+  `web_ui.handle_key`; released **v0.3.0**.

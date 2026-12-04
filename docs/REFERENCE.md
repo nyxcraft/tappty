@@ -556,7 +556,7 @@ The same renderer on the arcade (pyglet/OpenGL) stack — identical signature an
 context (a display), where the pygame path runs purely in software. `arcade` is imported lazily,
 so `import tappty` works without it.
 
-### `web_ui.run(session, runner, title="tapterm", host="127.0.0.1", port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0)`  *(browser)*
+### `web_ui.run(session, runner, title="tapterm", host="127.0.0.1", port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0, on_message=None)`  *(browser)*
 
 Serves the session in a **browser tab** (the `web` extra). A stdlib `http.server` serves one
 page on `port`; a `websockets` server carries the live connection on `port + 1`. The browser
@@ -574,6 +574,27 @@ or `KeyboardInterrupt`.
 - `linger` — with `exit_when_done`, keep serving this many seconds after the program exits so
   connected viewers receive its final screen. `ValueError` if negative or not finite
   (`nan`/`inf`). (`tapterm --linger`.)
+- `on_message` — a hook `fn(session, by, msg)` that sees every message a browser sends before
+  the default key handling: `msg` is the decoded JSON object (a `dict`, extra fields intact —
+  e.g. a custom page's `{"t": "key", "k": " ", "assist": true}`), `by` the connection's
+  controller name (`"web-1"`, …). Return a truthy value to mark it handled; otherwise it is
+  applied as a key. It runs on that connection's thread; if it raises, the message is logged
+  and dropped. `TypeError` if not callable. Messages that aren't a JSON object never reach it.
+
+### `web_ui.handle_key(session, by, msg)`
+
+The default handling of one decoded browser message (a `dict`), public so an `on_message` hook
+can delegate to it. Only `{"t": "key", "k": ..}` acts — a printable char, a named key
+(`tappty.keys.KEYS`), or `ctrl-<letter>` — applied as controller `by` via `send_key` (raw mode)
+or `feed_key` (line mode); anything else is ignored.
+
+```python
+def on_message(session, by, msg):
+    if msg.get("assist") and len(msg.get("k", "")) == 1:  # a key the page sent on its own
+        session.send_input(msg["k"])  # trusted input (by=None): no stick change, no takeover
+        return True                   # handled
+    return False                      # everything else: the default key handling
+```
 
 Security: binds **loopback** unless `allow_remote=True`; rejects WebSocket connections whose
 `Origin` isn't the page's own (anti-CSWSH — a site the user merely visits can't drive the
