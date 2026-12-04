@@ -56,7 +56,7 @@ from tappty.source import (
 from tappty.terminal import Terminal
 from tappty.video import render_video
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "Terminal",

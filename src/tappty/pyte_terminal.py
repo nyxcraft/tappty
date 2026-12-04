@@ -24,32 +24,71 @@ text it's handed (Unicode included). Scrollback is kept too (via `HistoryScreen`
 import threading
 
 _SCREEN_CLS = None
+_STREAM_CLS = None
 
 
 def _screen_class():
-    """A `pyte.HistoryScreen` subclass that tolerates a *private* SGR. pyte routes a private
-    `CSI > … m` (e.g. xterm's modifyOtherKeys, which vim emits) to `select_graphic_rendition`
-    with `private=True`, but the stock handler's signature rejects that keyword and raises --
-    killing the reader thread. It isn't a real color/attribute request, so ignore the private
-    form instead of crashing. Built lazily so `pyte` stays an optional import."""
+    """A `pyte.HistoryScreen` subclass with two fixes over the stock screen, built lazily so
+    `pyte` stays an optional import:
+
+    * It tolerates a *private* SGR. pyte routes a private `CSI > … m` (e.g. xterm's
+      modifyOtherKeys, which vim emits) to `select_graphic_rendition` with `private=True`,
+      but the stock handler's signature rejects that keyword and raises -- killing the reader
+      thread. It isn't a real color/attribute request, so ignore the private form.
+    * It implements REP (`CSI Ps b`, "repeat the preceding graphic character Ps times"),
+      which pyte does not. ncurses uses REP whenever the terminfo entry offers it -- the
+      common `xterm-256color` does -- to draw runs of one character (box edges, rules,
+      Rogue's room walls), so without it those runs collapse to a single character.
+    """
     global _SCREEN_CLS
     if _SCREEN_CLS is None:
         import pyte
 
         class _HistoryScreen(pyte.HistoryScreen):
+            _rep_char = None  # the last graphic character drawn, for REP
+
             def select_graphic_rendition(self, *attrs, private=False, **kwargs):
                 if private:
                     return
                 super().select_graphic_rendition(*attrs)
 
+            def draw(self, data):
+                super().draw(data)
+                if data:
+                    self._rep_char = data[-1]
+
+            def repeat_last_character(self, count=1, *args, private=False, **kwargs):
+                # ECMA-48 REP: a missing/0 parameter means 1. Clamp to one screenful so a
+                # hostile or garbled count can't stall the reader thread.
+                if private or self._rep_char is None:
+                    return
+                count = max(1, min(count or 1, self.columns * self.lines))
+                super().draw(self._rep_char * count)
+
+            def reset(self):
+                super().reset()
+                self._rep_char = None
+
         _SCREEN_CLS = _HistoryScreen
     return _SCREEN_CLS
 
 
-class PyteTerminal:
-    def __init__(self, cols=80, rows=24, scrollback=5000):
+def _stream_class():
+    """A `pyte.Stream` whose CSI table also routes `b` (REP) to the screen's
+    `repeat_last_character` -- the parser half of the REP support in `_screen_class`."""
+    global _STREAM_CLS
+    if _STREAM_CLS is None:
         import pyte
 
+        class _Stream(pyte.Stream):
+            csi = dict(pyte.Stream.csi, b="repeat_last_character")
+
+        _STREAM_CLS = _Stream
+    return _STREAM_CLS
+
+
+class PyteTerminal:
+    def __init__(self, cols=80, rows=24, scrollback=5000):
         if cols < 1 or rows < 1:
             raise ValueError(f"cols and rows must be >= 1 (got {cols}x{rows})")
         self.cols, self.rows = cols, rows
@@ -58,7 +97,7 @@ class PyteTerminal:
         # HistoryScreen accumulates scrolled-off lines in `.history.top` automatically as
         # the program scrolls -- the scrollback "paper roll", read non-mutatingly below.
         self._screen = _screen_class()(cols, rows, history=scrollback)
-        self._stream = pyte.Stream(self._screen)  # parses full ANSI on a code-point str
+        self._stream = _stream_class()(self._screen)  # parses full ANSI on a code-point str
 
     # cursor position mirrors the VT52 Terminal's plain cx/cy attributes (read-only here)
     @property
@@ -80,9 +119,7 @@ class PyteTerminal:
             except Exception:
                 # A hosted program must never kill the reader thread with a sequence pyte
                 # can't parse: drop it and rebuild the parser so later output still renders.
-                import pyte
-
-                self._stream = pyte.Stream(self._screen)
+                self._stream = _stream_class()(self._screen)
             self.dirty = True
 
     def clear(self):

@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 # the library, and all the extras live under the name `tappty`. See ../../README.md.
 [project]
 name = "tapterm"
-version = "0.1.0"
+version = "0.2.0"
 description = "Installs tappty, which provides the `tapterm` instrumented-terminal command."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -26,7 +26,7 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
     "Topic :: Terminals :: Terminal Emulators/X Terminals",
 ]
-dependencies = ["tappty>=0.1.0"]
+dependencies = ["tappty>=0.2.0"]
 
 [project.urls]
 Homepage = "https://github.com/nyxcraft/tappty"

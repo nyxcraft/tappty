@@ -195,6 +195,15 @@ tapterm --web --port 9000 -- bash  # page on :9000, websocket on :9001
   the bus. To reach it from another machine, tunnel it (`ssh -L`) rather than exposing the port.
 - The page is on `--port` (default 8023); the WebSocket is on `--port + 1`. `tapterm` prints the
   URL on start; it runs until the program exits or you press **Ctrl-C**.
+- **`--web-page FILE`** serves your own HTML page instead of the built-in one — a custom
+  view (say, a 3D renderer for a game) that speaks the same websocket protocol: it receives
+  `{"t": "frame", "rows": [...], "cx": .., "cy": ..}` and sends `{"t": "key", "k": ..}`.
+  The placeholders `__TITLE__`, `__WS_PORT__`, `__COLS__`, `__ROWS__`, `__FG__` and `__BG__` are
+  filled in, and the loopback bind, origin check and token gate apply unchanged.
+- **`--linger SECONDS`** (`--web` only) keeps serving that long after the program exits, so
+  connected browsers receive its final screen before the server closes. It applies whenever the
+  server closes with the program — the default for an interactive session, or `--exit-when-done`.
+  It must be a finite number >= 0.
 
 ---
 

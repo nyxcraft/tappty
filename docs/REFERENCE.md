@@ -158,6 +158,9 @@ history (the "paper roll"). Raises `ValueError` if `cols` or `rows` < 1.
 The **full-ANSI/VT100+** backend (the `ansi` extra). A drop-in for `Terminal` with the same
 read interface, backed by `pyte.HistoryScreen` — so it handles color/cursor-addressing/line
 edits and keeps scrollback. Use it for programs that emit modern ANSI (`tapterm --ansi`).
+On top of pyte it implements **REP** (`CSI Ps b`, repeat the previous character), which ncurses
+uses for runs of one character whenever the terminfo entry offers it (`xterm-256color` does) —
+without it, box edges and rules drawn that way collapse to a single character.
 Importing `pyte` is deferred to the constructor, so this raises `ModuleNotFoundError` if the
 `ansi` extra isn't installed. Same `ValueError` on bad dimensions.
 
@@ -553,7 +556,7 @@ The same renderer on the arcade (pyglet/OpenGL) stack — identical signature an
 context (a display), where the pygame path runs purely in software. `arcade` is imported lazily,
 so `import tappty` works without it.
 
-### `web_ui.run(session, runner, title="tapterm", host="127.0.0.1", port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False)`  *(browser)*
+### `web_ui.run(session, runner, title="tapterm", host="127.0.0.1", port=8023, token=None, exit_when_done=False, max_seconds=None, fps=30, allow_remote=False, page=None, linger=0.0)`  *(browser)*
 
 Serves the session in a **browser tab** (the `web` extra). A stdlib `http.server` serves one
 page on `port`; a `websockets` server carries the live connection on `port + 1`. The browser
@@ -561,6 +564,16 @@ draws the `cells()` grid (phosphor + SGR color) on a canvas and sends keystrokes
 `session.raw_keys` for full TUIs. Several browsers can connect at once — the talking stick
 arbitrates who drives. `run()` blocks until the program ends (`exit_when_done`), `max_seconds`,
 or `KeyboardInterrupt`.
+
+- `page` — an HTML template (a `str`) served instead of the built-in page: a custom view that
+  speaks the same protocol (it receives `{"t": "frame", "rows": [...], "cx": .., "cy": ..}`,
+  rows run-length encoded as in `style.encode_row`, and sends `{"t": "key", "k": ..}`). The
+  placeholders `__TITLE__` (HTML-escaped), `__WS_PORT__`, `__COLS__`, `__ROWS__`, `__FG__` and
+  `__BG__` are filled in; the security gates below apply to it unchanged. `TypeError` if not a
+  `str`. (`tapterm --web-page FILE`.)
+- `linger` — with `exit_when_done`, keep serving this many seconds after the program exits so
+  connected viewers receive its final screen. `ValueError` if negative or not finite
+  (`nan`/`inf`). (`tapterm --linger`.)
 
 Security: binds **loopback** unless `allow_remote=True`; rejects WebSocket connections whose
 `Origin` isn't the page's own (anti-CSWSH — a site the user merely visits can't drive the

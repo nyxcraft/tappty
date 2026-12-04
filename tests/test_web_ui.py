@@ -129,14 +129,12 @@ def test_web_ui_rejects_cross_origin_websocket():
             time.sleep(0.1)
 
     try:
-        evil = connect(f"ws://127.0.0.1:{port + 1}/", origin="http://evil.example")
-        with pytest.raises(ConnectionClosed):
-            evil.recv(timeout=2)  # rejected -> closed, no frame
-        evil.close()
+        with connect(f"ws://127.0.0.1:{port + 1}/", origin="http://evil.example") as evil:
+            with pytest.raises(ConnectionClosed):
+                evil.recv(timeout=2)  # rejected -> closed, no frame
 
-        ok = connect(f"ws://127.0.0.1:{port + 1}/", origin=f"http://127.0.0.1:{port}")
-        assert json.loads(ok.recv(timeout=2))["t"] == "frame"  # same origin -> served
-        ok.close()
+        with connect(f"ws://127.0.0.1:{port + 1}/", origin=f"http://127.0.0.1:{port}") as ok:
+            assert json.loads(ok.recv(timeout=2))["t"] == "frame"  # same origin -> served
     finally:
         th.join(timeout=6)
 
@@ -219,23 +217,159 @@ def test_web_ui_serves_and_round_trips():
             time.sleep(0.1)
     assert page and "<canvas" in page and str(port + 1) in page
 
-    c = connect(f"ws://127.0.0.1:{port + 1}/")
     try:
-        f0 = json.loads(c.recv())
-        assert f0["t"] == "frame" and len(f0["rows"]) == 24
-        for ch in "hi":
-            c.send(json.dumps({"t": "key", "k": ch}))
-        c.send(json.dumps({"t": "key", "k": "enter"}))
-        got = ""
-        for _ in range(40):  # collect frames until the program's echo appears (bounded)
-            try:
-                fr = json.loads(c.recv(timeout=0.2))
-                got = "\n".join("".join(run[1] for run in row) for row in fr["rows"])
-                if "HI" in got:
-                    break
-            except TimeoutError:
-                pass
-        assert "HI" in got  # the keystrokes reached the program and its output came back
+        with connect(f"ws://127.0.0.1:{port + 1}/") as c:
+            f0 = json.loads(c.recv())
+            assert f0["t"] == "frame" and len(f0["rows"]) == 24
+            for ch in "hi":
+                c.send(json.dumps({"t": "key", "k": ch}))
+            c.send(json.dumps({"t": "key", "k": "enter"}))
+            got = ""
+            for _ in range(40):  # collect frames until the program's echo appears (bounded)
+                try:
+                    fr = json.loads(c.recv(timeout=0.2))
+                    got = "\n".join("".join(run[1] for run in row) for row in fr["rows"])
+                    if "HI" in got:
+                        break
+                except TimeoutError:
+                    pass
+            assert "HI" in got  # the keystrokes reached the program and its output came back
     finally:
-        c.close()
         th.join(timeout=6)
+
+
+def test_render_page_custom_template_substitutes_placeholders():
+    """A custom page template gets the same placeholders filled as the built-in one, and the
+    title is HTML-escaped (a template can't be broken out of by a hostile title)."""
+    tpl = "<p>__TITLE__|__WS_PORT__|__COLS__x__ROWS__|__FG__/__BG__</p>"
+    out = web_ui._render_page("<b>rogue</b>", 9001, 80, 24, template=tpl)
+    assert out.startswith("<p>&lt;b&gt;rogue&lt;/b&gt;|9001|80x24|")
+    assert "__" not in out
+    # the built-in page is still the default
+    assert "<canvas" in web_ui._render_page("t", 1, 80, 24)
+
+
+def test_web_ui_rejects_non_str_page():
+    import pytest
+
+    s = Session(Terminal(10, 2))
+    with pytest.raises(TypeError):
+        web_ui.run(s, None, page=b"<html></html>")
+
+
+def test_web_ui_serves_custom_page_behind_the_token():
+    """A custom view is served in place of the built-in page, still gated by the token and
+    still free of it; the websocket protocol is unchanged (covered by the round-trip test)."""
+    import pytest
+
+    pytest.importorskip("websockets")
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+
+    from tappty.source import EngineSource
+
+    sess = Session(Terminal(80, 24), source=EngineSource(lambda emit, readline: emit("hi")))
+    port = _free_port()
+    secret = "view-token"
+    tpl = "<!doctype html><title>__TITLE__</title><div id=iso data-ws=__WS_PORT__></div>"
+    th = threading.Thread(
+        target=web_ui.run,
+        kwargs=dict(
+            session=sess,
+            runner=None,
+            port=port,
+            token=secret,
+            max_seconds=2,
+            page=tpl,
+            title="iso",
+        ),
+        daemon=True,
+    )
+    th.start()
+    base = f"http://127.0.0.1:{port}/"
+    deadline = time.time() + 3
+    got_403 = False
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(base, timeout=1).read()
+        except urllib.error.HTTPError as e:
+            got_403 = e.code == 403
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert got_403, "the custom page was served without the token"
+    page = urllib.request.urlopen(base + f"?token={secret}", timeout=2).read().decode()
+    assert f"id=iso data-ws={port + 1}" in page and "<canvas" not in page
+    assert "<title>iso</title>" in page and secret not in page
+    th.join(timeout=6)
+
+
+def test_builtin_page_declares_an_inline_icon():
+    """The page names an inline icon so the browser never requests /favicon.ico (which, carrying
+    no token, would 403 on a token-gated page and log a console error on every load)."""
+    assert 'rel="icon" href="data:,"' in web_ui._render_page("t", 1, 80, 24)
+
+
+def test_web_ui_rejects_negative_linger():
+    import pytest
+
+    for bad in (-1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            web_ui.run(Session(Terminal(10, 2)), None, linger=bad)
+
+
+def test_web_ui_linger_delivers_the_final_screen_then_closes():
+    """With exit_when_done + linger, a viewer connected when the program exits still receives
+    its last screen, and the server closes once the linger time is up."""
+    import pytest
+
+    pytest.importorskip("websockets")
+    import threading
+    import time
+
+    from websockets.exceptions import ConnectionClosed
+    from websockets.sync.client import connect
+
+    from tappty.source import EngineSource
+
+    go = threading.Event()
+
+    def runner(emit, readline):
+        emit("playing")
+        go.wait(5)  # exit only once the viewer is connected
+        emit("\r\nGAME OVER")
+
+    sess = Session(Terminal(40, 4), source=EngineSource(runner))
+    port = _free_port()
+    th = threading.Thread(
+        target=web_ui.run,
+        kwargs=dict(
+            session=sess, runner=None, port=port, exit_when_done=True, linger=1.5, max_seconds=10
+        ),
+        daemon=True,
+    )
+    th.start()
+    c = None
+    for _ in range(50):
+        try:
+            c = connect(f"ws://127.0.0.1:{port + 1}/")
+            break
+        except OSError:
+            time.sleep(0.1)
+    assert c is not None
+    seen = ""
+    with c:
+        json.loads(c.recv(timeout=2))  # the initial frame
+        t0 = time.time()
+        go.set()
+        try:
+            while time.time() - t0 < 6:
+                fr = json.loads(c.recv(timeout=1))
+                seen = "\n".join("".join(run[1] for run in row) for row in fr["rows"])
+        except (ConnectionClosed, TimeoutError):
+            pass
+    assert "GAME OVER" in seen
+    th.join(timeout=4)
+    assert not th.is_alive(), "the server should close once the linger time is up"

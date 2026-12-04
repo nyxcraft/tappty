@@ -121,3 +121,39 @@ def test_as_session_backend():
     assert snap["rows"][0].startswith("first")
     assert snap["rows"][1].startswith("second line")
     assert snap["cols"] == 80 and snap["rows_n"] == 24
+
+
+def test_rep_repeats_the_preceding_character():
+    """REP (`CSI Ps b`) repeats the last graphic character -- ncurses emits it for runs of one
+    character whenever terminfo offers `rep` (xterm-256color does), e.g. a box's top edge."""
+    t = PyteTerminal(20, 2)
+    t.write("-\x1b[9b|")
+    assert t.rows_text()[0].rstrip() == "-" * 10 + "|"
+    # it keeps the current SGR, like any drawn character
+    c = PyteTerminal(10, 1)
+    c.write("\x1b[32m=\x1b[3b\x1b[0m")
+    row = c.cells()[0]
+    assert "".join(x.char for x in row[:4]) == "====" and all(x.fg == "green" for x in row[:4])
+
+
+def test_rep_edge_cases_are_harmless():
+    """A missing/zero count means 1; REP before anything was drawn is a no-op; a huge count is
+    clamped to one screenful (no stall); a reset forgets the character."""
+    t = PyteTerminal(10, 2)
+    t.write("\x1b[b")  # nothing drawn yet -> no-op
+    assert t.rows_text()[0].strip() == ""
+    t.write("x\x1b[b\x1b[0b")  # missing and zero both mean 1
+    assert t.rows_text()[0].rstrip() == "xxx"
+    t.write("\x1b[999999999b")  # clamped -- returns promptly, screen still sane
+    assert len(t.rows_text()) == 2 and all(len(r) == 10 for r in t.rows_text())
+    t.write("\x1bc\x1b[3b")  # RIS resets; REP has nothing to repeat
+    assert all(r.strip() == "" for r in t.rows_text())
+
+
+def test_rep_survives_parser_rebuild():
+    """The rebuilt parser after an unparseable sequence still understands REP."""
+    t = PyteTerminal(20, 1)
+    t._stream = None  # force the error path: feed() on None raises, write() rebuilds
+    t.write("ignored")
+    t.write("*\x1b[4b")
+    assert "*****" in t.rows_text()[0]

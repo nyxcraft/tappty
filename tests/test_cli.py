@@ -82,3 +82,56 @@ def test_bad_geometry_errors_cleanly(capsys):
         cli.main(["-geometry", "not-a-size", "--", "true"])
     assert e.value.code == 2
     assert "COLSxROWS" in capsys.readouterr().err
+
+
+def test_web_page_requires_web(tmp_path, capsys):
+    page = tmp_path / "view.html"
+    page.write_text("<html></html>")
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--headless", "--web-page", str(page), "--", "true"])
+    assert e.value.code == 2 and "--web-page only applies to --web" in capsys.readouterr().err
+
+
+def test_web_page_missing_file_errors_cleanly(tmp_path, capsys, monkeypatch):
+    pytest.importorskip("websockets")
+    monkeypatch.setattr("tappty.web_ui.run", lambda *a, **k: pytest.fail("should not serve"))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--web", "--web-page", str(tmp_path / "nope.html"), "--", "true"])
+    assert e.value.code == 2 and "--web-page: cannot read" in capsys.readouterr().err
+
+
+def test_web_page_is_passed_to_web_ui(tmp_path, monkeypatch):
+    pytest.importorskip("websockets")
+    page = tmp_path / "view.html"
+    page.write_text("<html>__TITLE__</html>")
+    seen = {}
+    monkeypatch.setattr("tappty.web_ui.run", lambda *a, **k: seen.update(k))
+    assert cli.main(["--web", "--web-page", str(page), "--", "true"]) == 0
+    assert seen["page"] == "<html>__TITLE__</html>"
+
+
+def test_linger_is_passed_to_web_ui(monkeypatch):
+    pytest.importorskip("websockets")
+    seen = {}
+    monkeypatch.setattr("tappty.web_ui.run", lambda *a, **k: seen.update(k))
+    assert cli.main(["--web", "--exit-when-done", "--linger", "3", "--", "true"]) == 0
+    assert seen["linger"] == 3.0 and seen["exit_when_done"] is True
+
+
+def test_negative_linger_errors_cleanly(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--web", "--linger", "-1", "--", "true"])
+    assert e.value.code == 2 and "--linger must be a finite number >= 0" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("bad", ["nan", "inf"])
+def test_non_finite_linger_errors_cleanly(bad, capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--web", "--linger", bad, "--", "true"])
+    assert e.value.code == 2 and "finite" in capsys.readouterr().err
+
+
+def test_linger_requires_web(capsys):
+    with pytest.raises(SystemExit) as e:
+        cli.main(["--headless", "--linger", "2", "--", "true"])
+    assert e.value.code == 2 and "--linger only applies to --web" in capsys.readouterr().err

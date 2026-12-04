@@ -28,6 +28,7 @@ isn't isolation enough.
 import html
 import json
 import logging
+import math
 import sys
 
 log = logging.getLogger(__name__)
@@ -48,8 +49,12 @@ def _allowed_origins(host, port):
     return origins
 
 
+# The inline empty icon (`<link rel="icon" href="data:,">`) stops the browser's automatic
+# /favicon.ico request, which carries no token and would log a 403 on every load of a
+# token-gated page.
 _PAGE = """<!doctype html>
 <html><head><meta charset="utf-8"><title>__TITLE__</title>
+<link rel="icon" href="data:,">
 <style>html,body{margin:0;background:#__BG__;height:100%}
 #c{display:block;margin:0 auto}
 #s{color:#__FG__;font:12px monospace;text-align:center;padding:4px}</style>
@@ -110,7 +115,11 @@ document.addEventListener("keydown", e=>{
 """
 
 
-def _render_page(title, ws_port, cols, rows):
+def _render_page(title, ws_port, cols, rows, template=None):
+    """Fill the page template's placeholders. `template` is an alternative page (a str of HTML,
+    e.g. a custom view such as an isometric renderer) that speaks the same websocket protocol;
+    None serves the built-in phosphor canvas. Placeholders: __TITLE__ (HTML-escaped),
+    __WS_PORT__, __COLS__, __ROWS__, __FG__ and __BG__ (6-digit hex, no '#')."""
     # The token is NOT embedded here -- the page is itself gated by the token (do_GET), and the
     # client reads it from its own URL to forward to the websocket, so the served HTML holds no
     # secret (a leaked page can't leak a token it never contained).
@@ -124,7 +133,7 @@ def _render_page(title, ws_port, cols, rows):
         "__FG__": style.hex_rgb(style.FG),
         "__BG__": style.hex_rgb(style.BG),
     }
-    page = _PAGE
+    page = _PAGE if template is None else template
     for k, v in repl.items():
         page = page.replace(k, v)
     return page
@@ -184,9 +193,23 @@ def run(
     max_seconds=None,
     fps=30,
     allow_remote=False,
+    page=None,
+    linger=0.0,
 ):
+    """Serve `session` in a browser. `page` optionally replaces the built-in page with another
+    HTML template (see `_render_page` for its placeholders) that speaks the same protocol: it
+    receives `{"t": "frame", "rows": [...], "cx": .., "cy": ..}` and sends `{"t": "key", "k": ..}`.
+    The token gate, the same-origin check and the loopback default apply to it unchanged.
+
+    With `exit_when_done`, `linger` keeps serving that many seconds after the program exits, so
+    connected viewers receive its final screen (a game's tombstone, a command's last output)
+    before the server closes."""
     if fps < 1:
         raise ValueError("fps must be >= 1")
+    if not math.isfinite(linger) or linger < 0:  # NaN/inf would never let the server close
+        raise ValueError("linger must be a finite number >= 0")
+    if page is not None and not isinstance(page, str):
+        raise TypeError("page must be an HTML template str or None")
     if token is not None and not (isinstance(token, str) and token):
         raise ValueError("token must be a non-empty string or None")
     if not allow_remote and not _is_loopback(host):
@@ -210,7 +233,7 @@ def run(
 
     cols, rows = session.term.cols, session.term.rows
     ws_port = port + 1
-    page = _render_page(title, ws_port, cols, rows).encode("utf-8")
+    body = _render_page(title, ws_port, cols, rows, template=page).encode("utf-8")
 
     class _Page(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
@@ -222,9 +245,9 @@ def run(
                     return
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(page)))
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(page)
+            self.wfile.write(body)
 
         def log_message(self, *a):  # quiet -- no request logging to stderr
             pass
@@ -279,6 +302,7 @@ def run(
 
     session.run_in_thread(runner)  # start the hosted program
     elapsed = 0.0
+    done_at = None
     try:
         while True:
             time.sleep(0.1)
@@ -286,7 +310,10 @@ def run(
             if max_seconds is not None and elapsed >= max_seconds:
                 break
             if session.done and exit_when_done:
-                break
+                if done_at is None:
+                    done_at = elapsed
+                if elapsed - done_at >= linger:
+                    break
     except KeyboardInterrupt:
         pass
     finally:

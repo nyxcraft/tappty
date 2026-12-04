@@ -22,6 +22,7 @@ grid -- what the observe/bus capture primitives expect).
 
 import argparse
 import importlib.util
+import math
 import os
 import sys
 
@@ -228,6 +229,14 @@ def build_parser():
         default=8023,
         help="--web: HTTP port for the page (the websocket uses PORT+1); default 8023",
     )
+    ap.add_argument(
+        "--web-page",
+        metavar="FILE",
+        default=None,
+        help="--web: serve this HTML page instead of the built-in one -- a custom view that "
+        "speaks the same frame/key websocket protocol (placeholders: __TITLE__, __WS_PORT__, "
+        "__COLS__, __ROWS__, __FG__, __BG__)",
+    )
     ap.add_argument("--cols", type=_positive_int, default=80, help="terminal columns (default 80)")
     ap.add_argument("--rows", type=_positive_int, default=24, help="terminal rows (default 24)")
     ap.add_argument(
@@ -240,6 +249,14 @@ def build_parser():
         "--exit-when-done",
         action="store_true",
         help="GUI/CUI/web: close (don't wait for a final keypress) when the hosted program exits",
+    )
+    ap.add_argument(
+        "--linger",
+        type=float,
+        default=0.0,
+        metavar="SECONDS",
+        help="--web with --exit-when-done: keep serving this long after the program exits, so "
+        "viewers receive its final screen (default 0)",
     )
     ap.add_argument(
         "--play",
@@ -376,7 +393,22 @@ def _run_mode(ap, a, sess, term, mode, title):
             )
         from tappty import web_ui
 
-        web_ui.run(sess, None, title=title, port=a.port, exit_when_done=a.exit_when_done)
+        page = None
+        if a.web_page:
+            try:
+                with open(a.web_page, encoding="utf-8") as f:
+                    page = f.read()
+            except OSError as e:
+                ap.error(f"--web-page: cannot read {a.web_page}: {e.strerror or e}")
+        web_ui.run(
+            sess,
+            None,
+            title=title,
+            port=a.port,
+            exit_when_done=a.exit_when_done,
+            page=page,
+            linger=a.linger,
+        )
         return 0
 
     sess.claim_control("local", "human")  # a human is at the keyboard -> default driver
@@ -426,6 +458,12 @@ def main(argv=None):
         a.command = ["--", *a.exec_cmd]
 
     mode = a.mode or _default_mode()
+    if a.web_page and mode != "web":
+        ap.error("--web-page only applies to --web")
+    if not math.isfinite(a.linger) or a.linger < 0:
+        ap.error("--linger must be a finite number >= 0")
+    if a.linger and mode != "web":
+        ap.error("--linger only applies to --web")
 
     # An interactive session should feel like a real terminal: full-ANSI rendering + raw key
     # forwarding (the shell's colors, line-editing, arrows and full-screen apps), and the window

@@ -58,3 +58,20 @@
 - **18:19** — The CUI honors `--exit-when-done` / `-hold`
 - **18:28** — Applied `ruff format`
 - **18:29** — Across the tree; CI installs the `web` extra so the WebSocket/CSWSH tests run.
+
+## 2026-11-30 — overnight: fidelity, custom web views
+
+- **00:55** — `PyteTerminal` implements **REP** (`CSI Ps b`); ncurses' repeated-character runs
+  (box edges, Rogue's walls) no longer collapse to one character. Verified byte-for-byte
+  against tmux on recorded Rogue sessions.
+- **01:05** — `web_ui.run(page=...)` / `tapterm --web-page FILE`: serve a custom view on the
+  same frame/key protocol, behind the same token/origin/loopback gates.
+- **01:05** — Web tests use `websockets`' context-manager `connect()` (no deprecation warnings).
+- **01:12** — The built-in web page declares an inline icon, so a token-gated page no longer logs
+  a 403 for `/favicon.ico`.
+- **01:40** — `web_ui.run(linger=...)` / `tapterm --linger`: keep serving after the program exits
+  so viewers see its final screen.
+
+## 2026-12-04 — v0.2.0
+
+- **09:05** — `--linger` rejects `nan`/`inf` and requires `--web`; released **v0.2.0**.

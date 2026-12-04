@@ -37,6 +37,8 @@
 <li><a class="section-nav__link section-nav__link--l2" href="#2026-06-18-standalone">2026-06-18 — standalone</a></li>
 <li><a class="section-nav__link section-nav__link--l2" href="#2026-06-19-renderers-color-bus-packaging">2026-06-19 — renderers, color, bus, packaging</a></li>
 <li><a class="section-nav__link section-nav__link--l2" href="#2026-06-20-recording-formats-video-demos-the-terminal">2026-06-20 — recording formats, video, demos, the terminal</a></li>
+<li><a class="section-nav__link section-nav__link--l2" href="#2026-11-30-overnight-fidelity-custom-web-views">2026-11-30 — overnight: fidelity, custom web views</a></li>
+<li><a class="section-nav__link section-nav__link--l2" href="#2026-12-04-v0-2-0">2026-12-04 — v0.2.0</a></li>
 </ul>
         </nav>
       </aside>
@@ -107,6 +109,23 @@
 <li><strong>18:19</strong> — The CUI honors <code>--exit-when-done</code> / <code>-hold</code></li>
 <li><strong>18:28</strong> — Applied <code>ruff format</code></li>
 <li><strong>18:29</strong> — Across the tree; CI installs the <code>web</code> extra so the WebSocket/CSWSH tests run.</li>
+</ul>
+<h2 id="2026-11-30-overnight-fidelity-custom-web-views">2026-11-30 — overnight: fidelity, custom web views</h2>
+<ul>
+<li><strong>00:55</strong> — <code>PyteTerminal</code> implements <strong>REP</strong> (<code>CSI Ps b</code>); ncurses' repeated-character runs
+(box edges, Rogue's walls) no longer collapse to one character. Verified byte-for-byte
+against tmux on recorded Rogue sessions.</li>
+<li><strong>01:05</strong> — <code>web_ui.run(page=...)</code> / <code>tapterm --web-page FILE</code>: serve a custom view on the
+same frame/key protocol, behind the same token/origin/loopback gates.</li>
+<li><strong>01:05</strong> — Web tests use <code>websockets</code>' context-manager <code>connect()</code> (no deprecation warnings).</li>
+<li><strong>01:12</strong> — The built-in web page declares an inline icon, so a token-gated page no longer logs
+a 403 for <code>/favicon.ico</code>.</li>
+<li><strong>01:40</strong> — <code>web_ui.run(linger=...)</code> / <code>tapterm --linger</code>: keep serving after the program exits
+so viewers see its final screen.</li>
+</ul>
+<h2 id="2026-12-04-v0-2-0">2026-12-04 — v0.2.0</h2>
+<ul>
+<li><strong>09:05</strong> — <code>--linger</code> rejects <code>nan</code>/<code>inf</code> and requires <code>--web</code>; released <strong>v0.2.0</strong>.</li>
 </ul>
 
         </div>

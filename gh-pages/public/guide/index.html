@@ -253,6 +253,15 @@ default</strong> (so full-screen TUIs like <code>vim</code> just work) and close
 the bus. To reach it from another machine, tunnel it (<code>ssh -L</code>) rather than exposing the port.</li>
 <li>The page is on <code>--port</code> (default 8023); the WebSocket is on <code>--port + 1</code>. <code>tapterm</code> prints the
 URL on start; it runs until the program exits or you press <strong>Ctrl-C</strong>.</li>
+<li><strong><code>--web-page FILE</code></strong> serves your own HTML page instead of the built-in one — a custom
+view (say, a 3D renderer for a game) that speaks the same websocket protocol: it receives
+<code>{&quot;t&quot;: &quot;frame&quot;, &quot;rows&quot;: [...], &quot;cx&quot;: .., &quot;cy&quot;: ..}</code> and sends <code>{&quot;t&quot;: &quot;key&quot;, &quot;k&quot;: ..}</code>.
+The placeholders <code>__TITLE__</code>, <code>__WS_PORT__</code>, <code>__COLS__</code>, <code>__ROWS__</code>, <code>__FG__</code> and <code>__BG__</code> are
+filled in, and the loopback bind, origin check and token gate apply unchanged.</li>
+<li><strong><code>--linger SECONDS</code></strong> (<code>--web</code> only) keeps serving that long after the program exits, so
+connected browsers receive its final screen before the server closes. It applies whenever the
+server closes with the program — the default for an interactive session, or <code>--exit-when-done</code>.
+It must be a finite number &gt;= 0.</li>
 </ul>
 <hr />
 <h2 id="the-terminal-model">The terminal model</h2>
