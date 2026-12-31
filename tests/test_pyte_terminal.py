@@ -157,3 +157,119 @@ def test_rep_survives_parser_rebuild():
     t.write("ignored")
     t.write("*\x1b[4b")
     assert "*****" in t.rows_text()[0]
+
+
+# ---- background colour erase (bce) ----
+# After `ESC[40m` (black background), every blank the terminal makes must be black, or the
+# renderer's own background shows through in a program that paints the screen black.
+
+
+def _bgs(t):
+    """The background colour of every cell on the live screen, row by row."""
+    return [[c.bg for c in row] for row in t.cells()]
+
+
+def test_bce_clear_screen_fills_every_cell_including_unwritten_rows():
+    """ED 2 with a background set colours the whole screen, not just cells already written
+    (stock pyte leaves never-written cells default)."""
+    t = PyteTerminal(10, 4)
+    t.write("hi")  # row 0 partly written; rows 1-3 never touched
+    t.write("\x1b[40m\x1b[2J")
+    assert all(bg == "black" for row in _bgs(t) for bg in row)
+    assert t.snapshot().strip() == ""
+
+
+def test_bce_partial_erase_in_display():
+    """ED 0 (cursor to end) colours the rest of the cursor's row and every row below;
+    ED 1 colours the rows above and the start of the cursor's row."""
+    t = PyteTerminal(6, 4)
+    t.write("\x1b[2;3H\x1b[44m\x1b[J")  # row 1, col 2
+    bgs = _bgs(t)
+    assert bgs[0] == ["default"] * 6
+    assert bgs[1] == ["default"] * 2 + ["blue"] * 4
+    assert bgs[2] == bgs[3] == ["blue"] * 6
+    t = PyteTerminal(6, 4)
+    t.write("\x1b[3;3H\x1b[44m\x1b[1J")  # row 2, col 2
+    bgs = _bgs(t)
+    assert bgs[0] == bgs[1] == ["blue"] * 6
+    assert bgs[2] == ["blue"] * 3 + ["default"] * 3
+    assert bgs[3] == ["default"] * 6
+
+
+def test_bce_carries_only_the_background():
+    """Erased cells take the background colour but not bold/underline/reverse."""
+    t = PyteTerminal(6, 2)
+    t.write("\x1b[1;4;7;31;42m\x1b[2J")
+    for row in t.cells():
+        for c in row:
+            assert c.bg == "green" and c.fg == "default"
+            assert not (c.bold or c.underline or c.reverse)
+
+
+def test_bce_delete_characters_fills_the_gap_at_the_line_end():
+    """DCH shifts the rest of the line left; the gap it opens at the right takes the
+    background colour (the case of a status line that got shorter)."""
+    t = PyteTerminal(8, 1)
+    t.write("\x1b[40m\x1b[2Jabcdefgh\x1b[1;3H\x1b[3P")  # delete "cde"
+    assert t.rows_text()[0] == "abfgh   "
+    assert _bgs(t)[0] == ["black"] * 8
+
+
+def test_bce_insert_characters_fills_the_inserted_blanks():
+    t = PyteTerminal(8, 1)
+    t.write("abcdef\x1b[1;3H\x1b[41m\x1b[2@")
+    assert t.rows_text()[0] == "ab  cdef"
+    bgs = _bgs(t)[0]
+    assert bgs[2:4] == ["red", "red"]
+    assert bgs[:2] == ["default", "default"] and bgs[4:] == ["default"] * 4
+
+
+def test_bce_scrolling_inside_margins():
+    """Scrolling within a DECSTBM region (line feed at the bottom margin, RI at the top
+    margin, IL and DL) fills the new row with the background colour and leaves the rows
+    outside the region alone."""
+    t = PyteTerminal(4, 5)
+    t.write("\x1b[40m\x1b[2J")  # all black
+    t.write("\x1b[0m\x1b[1;1HTTTT\x1b[5;1HBBBB")  # rows outside the region, default bg
+    t.write("\x1b[2;4r")  # region rows 1-3 (0-based)
+    t.write("\x1b[44m\x1b[4;1H\n")  # line feed at the bottom margin scrolls the region up
+    bgs = _bgs(t)
+    assert bgs[3] == ["blue"] * 4
+    assert t.rows_text()[0] == "TTTT" and t.rows_text()[4] == "BBBB"
+    assert bgs[0] == ["default"] * 4 and bgs[4] == ["default"] * 4
+    t.write("\x1b[42m\x1b[2;1H\x1bM")  # RI at the top margin scrolls the region down
+    assert _bgs(t)[1] == ["green"] * 4
+    t.write("\x1b[41m\x1b[3;1H\x1b[L")  # IL: new row at the cursor
+    assert _bgs(t)[2] == ["red"] * 4
+    t.write("\x1b[45m\x1b[2;1H\x1b[M")  # DL: new row at the bottom margin
+    assert _bgs(t)[3] == ["magenta"] * 4
+    assert t.rows_text()[0] == "TTTT" and t.rows_text()[4] == "BBBB"
+
+
+def test_bce_without_a_background_blanks_stay_default():
+    """With no background colour set, every erase/insert/scroll leaves default blanks, so
+    an ordinary program still shows the renderer's own background."""
+    t = PyteTerminal(6, 3)
+    t.write("abcdef\r\nghijkl\r\nmnopqr")
+    t.write("\x1b[1;3H\x1b[2P\x1b[2;2H\x1b[@\x1b[L\x1b[M\x1b[3;1H\n\x1b[H\x1bM\x1b[J\x1b[2J")
+    assert all(bg == "default" for row in _bgs(t) for bg in row)
+
+
+def test_bce_scrolling_does_not_recolour_history():
+    """A line that scrolls off the top keeps its own colours in history; the blank row
+    that replaces it at the bottom is the one that takes the background."""
+    t = PyteTerminal(4, 2)
+    t.write("\x1b[31mAAAA\x1b[0m\r\nBBBB")
+    t.write("\x1b[44m\r\n")  # scroll: "AAAA" goes to history
+    old = t.cells(1)[0]
+    assert "".join(c.char for c in old) == "AAAA"
+    assert all(c.fg == "red" and c.bg == "default" for c in old)
+    assert _bgs(t)[1] == ["blue"] * 4
+
+
+def test_delete_lines_moves_up_a_never_written_row():
+    """DL at a written row whose successor was never written must blank it; stock pyte
+    skipped the move and left the old text in place."""
+    t = PyteTerminal(5, 3)
+    t.write("AAAAA\x1b[H\x1b[M")
+    assert t.rows_text() == ["     "] * 3

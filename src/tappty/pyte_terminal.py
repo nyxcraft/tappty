@@ -39,6 +39,15 @@ def _screen_class():
       which pyte does not. ncurses uses REP whenever the terminfo entry offers it -- the
       common `xterm-256color` does -- to draw runs of one character (box edges, rules,
       Rogue's room walls), so without it those runs collapse to a single character.
+    * Blanks it makes keep the current background colour (xterm's "bce", which
+      `xterm-256color` advertises, so ncurses relies on it). pyte gets this wrong in several
+      places: ED recolours only cells already written; DCH, ICH, IL, DL and scrolling (IND,
+      RI, line feed at the bottom margin) fill the gap with the default colour. Then a program
+      that paints the whole screen black after `ESC[40m` shows the host's own background in
+      those cells. Only the background carries over, not bold/underline/reverse. With no
+      background set the blanks are plain default cells, so the host's background shows.
+    * DL moves up a row that was never written. Stock pyte skips such a row, leaving stale
+      text where a blank row should have moved up.
     """
     global _SCREEN_CLS
     if _SCREEN_CLS is None:
@@ -68,6 +77,91 @@ def _screen_class():
             def reset(self):
                 super().reset()
                 self._rep_char = None
+
+            # ---- background colour erase (bce) ----
+            # Each override lets pyte do the move, then repaints the blank cells pyte left
+            # with the default colour. Only rows still on the live screen are touched: a line
+            # that scrolled into history has already left self.buffer.
+
+            def _bce_blank(self):
+                """The blank cell for erased/inserted space, or None when no background
+                colour is set (stock pyte's blanks are already right then)."""
+                bg = self.cursor.attrs.bg
+                if bg == self.default_char.bg:
+                    return None
+                return self.default_char._replace(bg=bg)
+
+            def _bce_fill(self, y, xs, blank):
+                line = self.buffer[y]
+                for x in xs:
+                    line[x] = blank
+
+            def _bce_rows(self, rows):
+                blank = self._bce_blank()
+                for y in rows:
+                    line = self.buffer[y]
+                    line.clear()
+                    if blank is not None:
+                        line.update(dict.fromkeys(range(self.columns), blank))
+
+            def _region(self):
+                return self.margins or (0, self.lines - 1)
+
+            def erase_in_display(self, how=0, *args, **kwargs):
+                super().erase_in_display(how, *args, **kwargs)
+                y = self.cursor.y
+                rows = {0: range(y + 1, self.lines), 1: range(y)}.get(how, range(self.lines))
+                # pyte's own pass recoloured only cells already written and copied every
+                # cursor attribute; redo the rows whole. The cursor's row (how 0/1) went
+                # through erase_in_line, which already writes every cell it erases.
+                self._bce_rows(rows)
+
+            def delete_characters(self, count=None):
+                super().delete_characters(count)
+                blank = self._bce_blank()
+                if blank is not None:
+                    n = min(count or 1, self.columns - self.cursor.x)
+                    self._bce_fill(self.cursor.y, range(self.columns - n, self.columns), blank)
+
+            def insert_characters(self, count=None):
+                super().insert_characters(count)
+                blank = self._bce_blank()
+                if blank is not None:
+                    x = self.cursor.x
+                    n = min(count or 1, self.columns - x)
+                    self._bce_fill(self.cursor.y, range(x, x + n), blank)
+
+            def insert_lines(self, count=None):
+                top, bottom = self._region()
+                y = self.cursor.y
+                if not top <= y <= bottom:
+                    return super().insert_lines(count)
+                super().insert_lines(count)
+                self._bce_rows(range(y, min(y + (count or 1), bottom + 1)))
+
+            def delete_lines(self, count=None):
+                top, bottom = self._region()
+                y = self.cursor.y
+                if not top <= y <= bottom:
+                    return super().delete_lines(count)
+                for r in range(y, bottom + 1):  # make every row exist, so pyte moves them all
+                    self.buffer[r]
+                super().delete_lines(count)
+                self._bce_rows(range(max(y, bottom + 1 - (count or 1)), bottom + 1))
+
+            def index(self):
+                top, bottom = self._region()
+                at_bottom = self.cursor.y == bottom
+                super().index()
+                if at_bottom:
+                    self._bce_rows((bottom,))
+
+            def reverse_index(self):
+                top, bottom = self._region()
+                at_top = self.cursor.y == top
+                super().reverse_index()
+                if at_top:
+                    self._bce_rows((top,))
 
         _SCREEN_CLS = _HistoryScreen
     return _SCREEN_CLS

@@ -78,3 +78,10 @@
 - **13:57** — `web_ui.run(on_message=...)`: a host hook that sees every decoded browser message
   (extra fields included) and can claim it; the default key handling is public as
   `web_ui.handle_key`; released **v0.3.0**.
+
+## 2026-12-30
+
+- **20:25** — `PyteTerminal`: blanks keep the current background colour (bce) after
+  erase, insert/delete characters or lines, and scrolling, so a program that paints the screen
+  black no longer shows tappty's background through the gaps; DL no longer leaves stale text
+  when the row below was never written.
