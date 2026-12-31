@@ -39,6 +39,7 @@
 <li><a class="section-nav__link section-nav__link--l2" href="#2026-06-20-recording-formats-video-demos-the-terminal">2026-06-20 — recording formats, video, demos, the terminal</a></li>
 <li><a class="section-nav__link section-nav__link--l2" href="#2026-11-30-overnight-fidelity-custom-web-views">2026-11-30 — overnight: fidelity, custom web views</a></li>
 <li><a class="section-nav__link section-nav__link--l2" href="#2026-12-04-v0-2-0-v0-3-0">2026-12-04 — v0.2.0, v0.3.0</a></li>
+<li><a class="section-nav__link section-nav__link--l2" href="#2026-12-30">2026-12-30</a></li>
 </ul>
         </nav>
       </aside>
@@ -129,6 +130,13 @@ so viewers see its final screen.</li>
 <li><strong>13:57</strong> — <code>web_ui.run(on_message=...)</code>: a host hook that sees every decoded browser message
 (extra fields included) and can claim it; the default key handling is public as
 <code>web_ui.handle_key</code>; released <strong>v0.3.0</strong>.</li>
+</ul>
+<h2 id="2026-12-30">2026-12-30</h2>
+<ul>
+<li><strong>20:25</strong> — <code>PyteTerminal</code>: blanks keep the current background colour (bce) after
+erase, insert/delete characters or lines, and scrolling, so a program that paints the screen
+black no longer shows tappty's background through the gaps; DL no longer leaves stale text
+when the row below was never written.</li>
 </ul>
 
         </div>
